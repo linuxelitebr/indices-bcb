@@ -1,7 +1,8 @@
 # Cópia diária das séries mensais do SGS do Banco Central (veja o README).
 # Usa só o git, o curl e o Python do próprio servidor do GitHub, sem nenhuma ação de terceiros.
-# As permissões são gravar neste repositório e pedir a cópia do GitHub Pages, só durante a execução.
-# Os arquivos são lidos pelo endereço do GitHub Pages, feito para tráfego público de site.
+# As permissões são gravar neste repositório e pedir a cópia do GitHub Pages, só durante a execução,
+# e a credencial só existe no passo que grava: o repositório é baixado sem ela e o script que fala
+# com o Banco Central roda sem ela. Os arquivos são lidos pelo endereço do GitHub Pages.
 name: Coleta diária do SGS
 
 on:
@@ -22,41 +23,43 @@ concurrency:
 jobs:
   coleta:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # O pior caso da coleta (cada pedido com 3 tentativas de 30 s) e a conferência do Pages.
+    timeout-minutes: 45
     steps:
       - name: Baixar este repositório
         id: baixar
-        env:
-          TOKEN: ${{ github.token }}
         run: |
           git init -q -b main .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git config http.https://github.com/.extraheader \
-            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git fetch -q --depth 1 origin main
           git reset -q --hard FETCH_HEAD
 
-      - name: Pedir as séries ao Banco Central e gravar o que mudou
+      - name: Pedir as séries ao Banco Central
+        id: coleta
+        continue-on-error: true
+        run: python3 coletar.py
+
+      - name: Gravar o que mudou
         env:
           TOKEN: ${{ github.token }}
         run: |
-          status=0
-          python3 coletar.py || status=$?
           git add sgs
           if git diff --cached --quiet; then
             echo "Nenhum valor mudou."
-          else
-            git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Séries do SGS em $(TZ=America/Sao_Paulo date +%Y-%m-%d)" \
-              -m "Arquivos: $(git diff --cached --name-only | tr '\n' ' ')"
-            git push -q origin HEAD:main
-            # Uma gravação feita com a permissão da execução pode não atualizar o Pages sozinha.
-            curl -sS -f -o /dev/null -X POST \
-              -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages/builds"
+            exit 0
           fi
-          exit "$status"
+          auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Séries do SGS em $(TZ=America/Sao_Paulo date +%Y-%m-%d)" \
+            -m "Arquivos: $(git diff --cached --name-only | tr '\n' ' ')"
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" \
+            push -q origin HEAD:main
+          # Uma gravação feita com a permissão da execução pode não atualizar o Pages sozinha.
+          curl -sS -f -o /dev/null -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages/builds"
 
       - name: Conferir a cópia publicada no GitHub Pages
         if: ${{ always() && steps.baixar.outcome == 'success' }}
@@ -76,4 +79,10 @@ jobs:
             sleep 30
           done
           echo "A cópia publicada difere do repositório em:$diferentes"
+          exit 1
+
+      - name: Avisar se alguma série falhou
+        if: ${{ steps.coleta.outcome == 'failure' }}
+        run: |
+          echo "Alguma série falhou na coleta: veja o passo 'Pedir as séries ao Banco Central'."
           exit 1

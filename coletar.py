@@ -83,7 +83,7 @@ def baixar(codigo, de, ate):
         if tentativa:
             time.sleep(15)
         try:
-            with ABRIR(pedido, timeout=60) as resposta:
+            with ABRIR(pedido, timeout=30) as resposta:
                 corpo = resposta.read(MAX_BYTES + 1)
         except urllib.error.HTTPError as erro:
             # 404: nenhum valor publicado na janela.
@@ -153,7 +153,11 @@ def main():
         try:
             meses = coletar(codigo, inicio, hoje)
             if arquivo.exists():
-                antes = {mes(m["data"]) for m in json.loads(arquivo.read_text())}
+                try:
+                    antes = {mes(m["data"]) for m in json.loads(arquivo.read_text())}
+                except (ValueError, TypeError, KeyError):
+                    # Uma edição à mão que quebrou o arquivo: ele fica como está, para ser corrigido.
+                    raise Falha("o arquivo atual não pode ser lido; corrija-o à mão") from None
                 if not antes <= {mes(m["data"]) for m in meses}:
                     raise Falha("a resposta não traz meses que já estavam guardados")
             novo = texto(meses)
