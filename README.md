@@ -26,6 +26,7 @@ Se a coleta automática parar, um mês novo pode ser incluído à mão:
 
 1. Abra no navegador o endereço da série, trocando o código e as datas (dia/mês/ano), por exemplo `https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=01/10/2026&dataFinal=31/12/2026`.
 2. Edite o arquivo da série aqui no GitHub e acrescente no fim as linhas que faltam, no mesmo formato e na ordem dos meses, com uma vírgula depois de cada linha, menos a última.
-3. Grave a mudança com uma mensagem que diga de onde vieram os valores.
+3. Confira cada valor duas vezes, com ponto decimal como no site (por exemplo `0.46`): um valor errado num mês já passado pode ser copiado de vez por quem lê estes arquivos.
+4. Grave a mudança com uma mensagem que diga de onde vieram os valores.
 
-A coleta seguinte confere o arquivo inteiro de novo com a resposta do Banco Central.
+A coleta seguinte confere o arquivo inteiro de novo com a resposta do Banco Central. A cópia publicada no GitHub Pages costuma mudar em segundos; duas gravações próximas podem deixá-la com a versão anterior, e a coleta pede a reconstrução quando a cópia não bate com o repositório.
