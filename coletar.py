@@ -7,6 +7,9 @@ Pede cada série à API do SGS e grava sgs/<código>.json no mesmo formato da AP
 Uma série só é regravada quando todas as respostas dela vieram completas e conferidas, e quando
 nenhum mês que já estava no arquivo sumiu. Se algo falhar, o arquivo anterior fica como está e o
 script termina com erro, para o GitHub avisar por e-mail.
+
+sgs/ultima-coleta.json guarda a hora (UTC) da última coleta conferida de cada série: muda a cada
+execução boa, e quem lê os arquivos sabe por ela se a cópia parou.
 """
 
 import json
@@ -35,6 +38,8 @@ LIMITE_PERCENTUAL = 50
 DATA = re.compile(r"^01/(0[1-9]|1[0-2])/(\d{4})$")
 VALOR = re.compile(r"^-?\d{1,3}(\.\d{1,6})?$")
 PASTA = Path(__file__).resolve().parent / "sgs"
+ULTIMA = PASTA / "ultima-coleta.json"
+HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
 class Falha(Exception):
@@ -144,9 +149,26 @@ def texto(meses):
     return f"[\n{linhas}\n]\n"
 
 
+def ultimas():
+    """As horas guardadas de cada série; um arquivo ilegível começa de novo."""
+    try:
+        guardadas = json.loads(ULTIMA.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(guardadas, dict):
+        return {}
+    return {
+        codigo: hora
+        for codigo, hora in guardadas.items()
+        if codigo in {str(c) for c in SERIES} and isinstance(hora, str) and HORA.match(hora)
+    }
+
+
 def main():
     PASTA.mkdir(exist_ok=True)
-    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    agora = datetime.now(ZoneInfo("UTC"))
+    hoje = agora.astimezone(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+    horas = ultimas()
     falhas = 0
     for codigo, inicio in SERIES.items():
         arquivo = PASTA / f"{codigo}.json"
@@ -163,11 +185,16 @@ def main():
             novo = texto(meses)
             if not arquivo.exists() or arquivo.read_text() != novo:
                 arquivo.write_text(novo)
+            horas[str(codigo)] = agora.strftime("%Y-%m-%dT%H:%M:%SZ")
             ultimo = meses[-1]
             print(f"{codigo}: {len(meses)} meses, o último {mes(ultimo['data'])}: {ultimo['valor']}")
         except Falha as erro:
             falhas += 1
             print(f"{codigo}: falhou ({erro}); o arquivo anterior fica como está")
+    linhas = ",\n".join(
+        f"{json.dumps(str(c))}:{json.dumps(horas[str(c)])}" for c in SERIES if str(c) in horas
+    )
+    ULTIMA.write_text(f"{{\n{linhas}\n}}\n")
     return 1 if falhas else 0
 
 

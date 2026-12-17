@@ -10,6 +10,8 @@ Cópia diária de séries mensais públicas do Sistema Gerenciador de Séries Te
 | `sgs/4390.json` | Selic acumulada no mês (%) | 4390 | 2015-01 |
 | `sgs/29543.json` | Taxa legal do art. 406 do Código Civil (%) | 29543 | 2024-08 |
 
+`sgs/ultima-coleta.json` guarda a hora (UTC) da última coleta conferida de cada série. Ela muda a cada execução boa: quem lê os arquivos sabe por ela se a cópia parou, mesmo quando os valores não mudam.
+
 Fonte dos dados: Banco Central do Brasil, SGS (`api.bcb.gov.br`).
 
 ## Como é atualizada
@@ -17,7 +19,7 @@ Fonte dos dados: Banco Central do Brasil, SGS (`api.bcb.gov.br`).
 - A ação `Coleta diária do SGS` (`.github/workflows/coleta.yml`) roda duas vezes por dia e também pode ser iniciada à mão, em Actions, Coleta diária do SGS, Run workflow.
 - Ela pede cada série à API do SGS com o script `coletar.py`, que usa só a biblioteca padrão do Python.
 - Antes de gravar, o script confere cada resposta: o formato das datas e dos valores, valores entre -50% e 50%, meses em ordem e sem repetição, nenhum mês depois do mês atual e nenhum mês que já estava guardado faltando.
-- Um arquivo só muda quando o Banco Central publicou um mês novo ou mudou um valor. O histórico do repositório mostra, com data, cada mudança.
+- O arquivo de uma série só muda quando o Banco Central publicou um mês novo ou mudou um valor. O histórico do repositório mostra, com data, cada mudança.
 - Se uma série falhar, o arquivo dela fica como estava e a execução termina com erro, o que gera um aviso por e-mail ao dono do repositório.
 
 ## Atualização manual
@@ -29,4 +31,4 @@ Se a coleta automática parar, um mês novo pode ser incluído à mão:
 3. Confira cada valor duas vezes, com ponto decimal como no site (por exemplo `0.46`): um valor errado num mês já passado pode ser copiado de vez por quem lê estes arquivos.
 4. Grave a mudança com uma mensagem que diga de onde vieram os valores.
 
-A coleta seguinte confere o arquivo inteiro de novo com a resposta do Banco Central. A cópia publicada no GitHub Pages costuma mudar em segundos; duas gravações próximas podem deixá-la com a versão anterior, e a coleta pede a reconstrução quando a cópia não bate com o repositório.
+Enquanto a coleta automática estiver parada, a hora da série em `sgs/ultima-coleta.json` continua antiga, e quem lê os arquivos segue avisado de que a cópia parou. A coleta seguinte confere o arquivo inteiro de novo com a resposta do Banco Central. A cópia publicada no GitHub Pages costuma mudar em segundos; duas gravações próximas podem deixá-la com a versão anterior, e a coleta pede a reconstrução quando a cópia não bate com o repositório.
