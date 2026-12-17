@@ -63,9 +63,13 @@ jobs:
 
       - name: Conferir a cópia publicada no GitHub Pages
         if: ${{ always() && steps.baixar.outcome == 'success' }}
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
-          # Até 15 minutos: o Pages publica em um ou dois minutos e guarda cópias por até 10.
+          # Até 15 minutos. Duas gravações próximas (uma edição à mão e logo a coleta) podem deixar
+          # o Pages com a versão anterior, e ele não se corrige sozinho: depois de 3 e de 9 minutos
+          # sem bater, pede a reconstrução de novo.
           for tentativa in $(seq 1 30); do
             diferentes=""
             for arquivo in sgs/*.json; do
@@ -75,6 +79,12 @@ jobs:
             if [ -z "$diferentes" ]; then
               echo "A cópia publicada é igual ao repositório."
               exit 0
+            fi
+            if [ "$tentativa" = 6 ] || [ "$tentativa" = 18 ]; then
+              echo "A cópia publicada ainda difere em:$diferentes. Pedindo a reconstrução do Pages."
+              curl -sS -f -o /dev/null -X POST \
+                -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages/builds" || true
             fi
             sleep 30
           done
