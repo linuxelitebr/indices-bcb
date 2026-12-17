@@ -1,0 +1,50 @@
+# Cópia diária das séries mensais do SGS do Banco Central (veja o README).
+# Usa só o git e o Python do próprio servidor do GitHub, sem nenhuma ação de terceiros. A única
+# permissão é gravar neste repositório, e só durante a execução.
+name: Coleta diária do SGS
+
+on:
+  schedule:
+    # 22:23 e 04:23 de Brasília, com folga para os atrasos do agendamento do GitHub.
+    - cron: "23 1 * * *"
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coleta
+  cancel-in-progress: false
+
+jobs:
+  coleta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Baixar este repositório
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q -b main .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git config http.https://github.com/.extraheader \
+            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git fetch -q --depth 1 origin main
+          git reset -q --hard FETCH_HEAD
+
+      - name: Pedir as séries ao Banco Central e gravar o que mudou
+        run: |
+          status=0
+          python3 coletar.py || status=$?
+          git add sgs
+          if git diff --cached --quiet; then
+            echo "Nenhum valor mudou."
+          else
+            git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Séries do SGS em $(TZ=America/Sao_Paulo date +%Y-%m-%d)" \
+              -m "Arquivos: $(git diff --cached --name-only | tr '\n' ' ')"
+            git push -q origin HEAD:main
+          fi
+          exit "$status"
