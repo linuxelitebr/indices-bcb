@@ -1,6 +1,7 @@
 # Cópia diária das séries mensais do SGS do Banco Central (veja o README).
-# Usa só o git e o Python do próprio servidor do GitHub, sem nenhuma ação de terceiros. A única
-# permissão é gravar neste repositório, e só durante a execução.
+# Usa só o git, o curl e o Python do próprio servidor do GitHub, sem nenhuma ação de terceiros.
+# As permissões são gravar neste repositório e pedir a cópia do GitHub Pages, só durante a execução.
+# Os arquivos são lidos pelo endereço do GitHub Pages, feito para tráfego público de site.
 name: Coleta diária do SGS
 
 on:
@@ -12,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 concurrency:
   group: coleta
@@ -20,9 +22,10 @@ concurrency:
 jobs:
   coleta:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Baixar este repositório
+        id: baixar
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -34,6 +37,8 @@ jobs:
           git reset -q --hard FETCH_HEAD
 
       - name: Pedir as séries ao Banco Central e gravar o que mudou
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           status=0
           python3 coletar.py || status=$?
@@ -46,5 +51,29 @@ jobs:
               commit -q -m "Séries do SGS em $(TZ=America/Sao_Paulo date +%Y-%m-%d)" \
               -m "Arquivos: $(git diff --cached --name-only | tr '\n' ' ')"
             git push -q origin HEAD:main
+            # Uma gravação feita com a permissão da execução pode não atualizar o Pages sozinha.
+            curl -sS -f -o /dev/null -X POST \
+              -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/pages/builds"
           fi
           exit "$status"
+
+      - name: Conferir a cópia publicada no GitHub Pages
+        if: ${{ always() && steps.baixar.outcome == 'success' }}
+        run: |
+          site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          # Até 15 minutos: o Pages publica em um ou dois minutos e guarda cópias por até 10.
+          for tentativa in $(seq 1 30); do
+            diferentes=""
+            for arquivo in sgs/*.json; do
+              publicado=$(curl -sS -f -m 30 "$site/$arquivo" | git hash-object --stdin || true)
+              [ "$publicado" = "$(git hash-object "$arquivo")" ] || diferentes="$diferentes $arquivo"
+            done
+            if [ -z "$diferentes" ]; then
+              echo "A cópia publicada é igual ao repositório."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "A cópia publicada difere do repositório em:$diferentes"
+          exit 1
