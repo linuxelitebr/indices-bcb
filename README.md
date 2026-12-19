@@ -20,7 +20,7 @@ Fonte dos dados: Banco Central do Brasil, SGS (`api.bcb.gov.br`).
 - Ela pede cada série à API do SGS com o script `coletar.py`, que usa só a biblioteca padrão do Python.
 - Antes de gravar, o script confere cada resposta: o formato das datas e dos valores, valores entre -50% e 50%, meses em ordem e sem repetição, nenhum mês depois do mês atual e nenhum mês que já estava guardado faltando.
 - O arquivo de uma série só muda quando o Banco Central publicou um mês novo ou mudou um valor. O histórico do repositório mostra, com data, cada mudança.
-- Cada pedido ao Banco Central tem até 5 tentativas, com uma espera aleatória de 30 a 60 segundos entre elas, quando a resposta não chega, vem com erro do servidor, recusa passageira (403, 408 ou 429) ou com uma página no lugar dos dados. O registro da execução mostra cada tentativa e, quando vem uma página, o tipo e o título dela. Se um pedido esgotar as tentativas, os seguintes da mesma execução têm uma tentativa só, para ela não passar de cerca de 11 minutos; a coleta seguinte tenta de novo.
+- Cada pedido ao Banco Central tem até 20 tentativas, com um intervalo aleatório de 30 a 60 segundos entre elas, quando a resposta não chega, vem com erro do servidor, recusa passageira (403, 408 ou 429) ou com uma página no lugar dos dados. O registro da execução mostra cada tentativa e, quando vem uma página, o tipo e o título dela. Se um pedido esgotar as tentativas, ou se a execução passar de 35 minutos tentando, os seguintes da mesma execução têm uma tentativa só; a coleta seguinte tenta de novo.
 - Se uma série falhar, o arquivo dela fica como estava e a execução termina com erro, o que gera um aviso por e-mail ao dono do repositório.
 
 ## Atualização manual

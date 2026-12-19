@@ -23,9 +23,9 @@ concurrency:
 jobs:
   coleta:
     runs-on: ubuntu-24.04
-    # O pior caso da coleta (cerca de 11 minutos: um pedido com 5 tentativas de 30 s e esperas de até
-    # 60 s, e os outros com uma tentativa) e a conferência do Pages (até 15 minutos).
-    timeout-minutes: 45
+    # O pior caso da coleta (35 minutos de novas tentativas, PRAZO em coletar.py, mais uma tentativa
+    # de 30 s para cada pedido seguinte) e a conferência do Pages (até 15 minutos).
+    timeout-minutes: 60
     steps:
       - name: Baixar este repositório
         id: baixar

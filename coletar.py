@@ -41,12 +41,16 @@ VALOR = re.compile(r"^-?\d{1,3}(\.\d{1,6})?$")
 PASTA = Path(__file__).resolve().parent / "sgs"
 ULTIMA = PASTA / "ultima-coleta.json"
 HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-# Tentativas de cada pedido e a espera aleatória entre elas, em segundos. Depois que um pedido
+# Tentativas de cada pedido e o intervalo aleatório entre elas, em segundos. Depois que um pedido
 # esgota as tentativas, o Banco Central é dado como fora do ar nesta execução, e os pedidos
-# seguintes têm uma tentativa só: o pior caso fica em cerca de 11 minutos, e a coleta seguinte
-# tenta de novo.
-TENTATIVAS = 5
+# seguintes têm uma tentativa só; a coleta seguinte tenta de novo. PRAZO é o tempo total, desde o
+# início, em que ainda se espera para tentar de novo: passado dele, o pedido para ali e os
+# seguintes têm uma tentativa só, para a execução caber no limite do workflow (60 minutos, com a
+# conferência do Pages). O pior caso de um pedido, 20 tentativas de 30 s e 19 esperas de 60 s, é
+# de 29 minutos.
+TENTATIVAS = 20
 ESPERA = (30, 60)
+PRAZO = 35 * 60
 TITULO = re.compile(rb"<title[^>]*>([^<]{1,200})", re.IGNORECASE)
 
 
@@ -90,17 +94,20 @@ def descrever(resposta, corpo):
     achado = TITULO.search(corpo[:4096])
     if not achado:
         return f"tipo {tipo}"
-    titulo = re.sub(r"[^\w .,:()-]", "", achado.group(1).decode("latin-1")).strip()[:80]
+    bruto = achado.group(1).decode("utf-8", errors="replace")
+    titulo = re.sub(r"[^\w .,:()-]", "", bruto).strip()[:80]
     return f"tipo {tipo}, título {titulo!r}"
 
 
 class Pedidos:
     """Pede ao SGS com novas tentativas, e lembra se o Banco Central já pareceu fora do ar."""
 
-    def __init__(self, abrir=None, dormir=time.sleep, sortear=random.uniform):
+    def __init__(self, abrir=None, dormir=time.sleep, sortear=random.uniform, relogio=None):
         self.abrir = abrir or ABRIR
         self.dormir = dormir
         self.sortear = sortear
+        self.relogio = relogio or time.monotonic
+        self.inicio = self.relogio()
         self.fora_do_ar = False
 
     def tentar(self, pedido):
@@ -136,14 +143,19 @@ class Pedidos:
         for tentativa in range(1, vezes + 1):
             dados, problema = self.tentar(pedido)
             if problema is None:
+                if tentativa > 1:
+                    print(f"{codigo}: a tentativa {tentativa} deu certo")
                 return dados
             motivo, de_novo = problema
             if not de_novo:
                 raise Falha(motivo)
-            if tentativa == vezes:
-                self.fora_do_ar = True
-                raise Falha(f"{motivo}, em {vezes} tentativa{'s' if vezes > 1 else ''}")
             espera = round(self.sortear(*ESPERA))
+            sem_tempo = self.relogio() - self.inicio + espera > PRAZO
+            if tentativa == vezes or sem_tempo:
+                self.fora_do_ar = True
+                limite = ", no fim do tempo da coleta" if tentativa < vezes else ""
+                plural = "s" if tentativa > 1 else ""
+                raise Falha(f"{motivo}, em {tentativa} tentativa{plural}{limite}")
             print(f"{codigo}: tentativa {tentativa} falhou ({motivo}); outra em {espera} s")
             self.dormir(espera)
         raise Falha("sem resposta")
