@@ -13,6 +13,7 @@ execução boa, e quem lê os arquivos sabe por ela se a cópia parou.
 """
 
 import json
+import random
 import re
 import sys
 import time
@@ -40,6 +41,13 @@ VALOR = re.compile(r"^-?\d{1,3}(\.\d{1,6})?$")
 PASTA = Path(__file__).resolve().parent / "sgs"
 ULTIMA = PASTA / "ultima-coleta.json"
 HORA = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+# Tentativas de cada pedido e a espera aleatória entre elas, em segundos. Depois que um pedido
+# esgota as tentativas, o Banco Central é dado como fora do ar nesta execução, e os pedidos
+# seguintes têm uma tentativa só: o pior caso fica em cerca de 11 minutos, e a coleta seguinte
+# tenta de novo.
+TENTATIVAS = 5
+ESPERA = (30, 60)
+TITULO = re.compile(rb"<title[^>]*>([^<]{1,200})", re.IGNORECASE)
 
 
 class Falha(Exception):
@@ -76,39 +84,69 @@ def mes(data):
     return f"{data[6:10]}-{data[3:5]}"
 
 
-def baixar(codigo, de, ate):
-    url = (
-        f"{API}/bcdata.sgs.{codigo}/dados?formato=json"
-        f"&dataInicial={dia_sgs(de)}&dataFinal={dia_sgs(ate)}"
-    )
-    pedido = urllib.request.Request(
-        url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
-    )
-    for tentativa in range(3):
-        if tentativa:
-            time.sleep(15)
+def descrever(resposta, corpo):
+    """Tipo e título de uma resposta que não é JSON, para o registro dizer o que veio."""
+    tipo = resposta.headers.get("Content-Type", "sem tipo").split(";")[0].strip()[:60]
+    achado = TITULO.search(corpo[:4096])
+    if not achado:
+        return f"tipo {tipo}"
+    titulo = re.sub(r"[^\w .,:()-]", "", achado.group(1).decode("latin-1")).strip()[:80]
+    return f"tipo {tipo}, título {titulo!r}"
+
+
+class Pedidos:
+    """Pede ao SGS com novas tentativas, e lembra se o Banco Central já pareceu fora do ar."""
+
+    def __init__(self, abrir=None, dormir=time.sleep, sortear=random.uniform):
+        self.abrir = abrir or ABRIR
+        self.dormir = dormir
+        self.sortear = sortear
+        self.fora_do_ar = False
+
+    def tentar(self, pedido):
+        """Uma tentativa: os dados, ou (motivo, vale tentar de novo)."""
         try:
-            with ABRIR(pedido, timeout=30) as resposta:
+            with self.abrir(pedido, timeout=30) as resposta:
                 corpo = resposta.read(MAX_BYTES + 1)
+                if len(corpo) > MAX_BYTES:
+                    return None, ("resposta grande demais", False)
+                try:
+                    return json.loads(corpo), None
+                except ValueError:
+                    # Uma página no lugar dos dados (manutenção ou bloqueio passageiro).
+                    return None, (f"resposta que não é JSON ({descrever(resposta, corpo)})", True)
         except urllib.error.HTTPError as erro:
             # 404: nenhum valor publicado na janela.
             if erro.code == 404:
-                return []
-            # Recusas (4xx) não melhoram tentando de novo; erros do servidor (5xx) podem.
-            if erro.code < 500 or tentativa == 2:
-                raise Falha(f"resposta {erro.code}") from None
-            continue
+                return [], None
+            # Erros do servidor, excesso de pedidos e recusas podem passar; os outros 4xx, não.
+            return None, (f"resposta {erro.code}", erro.code >= 500 or erro.code in (403, 408, 429))
         except (urllib.error.URLError, TimeoutError, ConnectionError) as erro:
-            if tentativa == 2:
-                raise Falha(f"sem resposta ({type(erro).__name__})") from None
-            continue
-        if len(corpo) > MAX_BYTES:
-            raise Falha("resposta grande demais")
-        try:
-            return json.loads(corpo)
-        except ValueError:
-            raise Falha("resposta que não é JSON") from None
-    raise Falha("sem resposta")
+            return None, (f"sem resposta ({type(erro).__name__})", True)
+
+    def baixar(self, codigo, de, ate):
+        url = (
+            f"{API}/bcdata.sgs.{codigo}/dados?formato=json"
+            f"&dataInicial={dia_sgs(de)}&dataFinal={dia_sgs(ate)}"
+        )
+        pedido = urllib.request.Request(
+            url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
+        )
+        vezes = 1 if self.fora_do_ar else TENTATIVAS
+        for tentativa in range(1, vezes + 1):
+            dados, problema = self.tentar(pedido)
+            if problema is None:
+                return dados
+            motivo, de_novo = problema
+            if not de_novo:
+                raise Falha(motivo)
+            if tentativa == vezes:
+                self.fora_do_ar = True
+                raise Falha(f"{motivo}, em {vezes} tentativa{'s' if vezes > 1 else ''}")
+            espera = round(self.sortear(*ESPERA))
+            print(f"{codigo}: tentativa {tentativa} falhou ({motivo}); outra em {espera} s")
+            self.dormir(espera)
+        raise Falha("sem resposta")
 
 
 def conferir(lista):
@@ -130,10 +168,10 @@ def conferir(lista):
     return meses
 
 
-def coletar(codigo, inicio, hoje):
+def coletar(codigo, inicio, hoje, pedidos):
     meses = []
     for de, ate in janelas(inicio, hoje):
-        meses += conferir(baixar(codigo, de, ate))
+        meses += conferir(pedidos.baixar(codigo, de, ate))
     competencias = [mes(m["data"]) for m in meses]
     if not meses:
         raise Falha("nenhum mês na resposta")
@@ -169,11 +207,12 @@ def main():
     agora = datetime.now(ZoneInfo("UTC"))
     hoje = agora.astimezone(ZoneInfo("America/Sao_Paulo")).date().isoformat()
     horas = ultimas()
+    pedidos = Pedidos()
     falhas = 0
     for codigo, inicio in SERIES.items():
         arquivo = PASTA / f"{codigo}.json"
         try:
-            meses = coletar(codigo, inicio, hoje)
+            meses = coletar(codigo, inicio, hoje, pedidos)
             if arquivo.exists():
                 try:
                     antes = {mes(m["data"]) for m in json.loads(arquivo.read_text())}
